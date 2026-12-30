@@ -62,13 +62,14 @@ clean: ## Clean build artifacts
 # Before ANY broadcast, run the free gates:
 #   make test-fork                        guard + deploy against live CreateX
 #   make deploy-dry RPC=... SCRIPT=...    must print the expected address
-#   make deploy-dry-wrong-signer RPC=...  must FAIL (proves the signer gate)
+#   make deploy-dry-wrong-signer RPC=...  must report OK (specific signer rejection)
 #
 # Deploy the home chain first (it mints the supply), then every remote chain in
 # the family, then wire peers between all of them from the delegate.
 # ==============================================================================
 
 FOUNDRY_PROD := FOUNDRY_PROFILE=prod
+FORGE ?= forge
 
 # Default to the testnet family; pass SCRIPT=DeployMainnet for mainnets.
 SCRIPT ?= DeployTestnet
@@ -95,13 +96,17 @@ deploy: ## Deploy + broadcast + verify. Usage: make deploy RPC=API_URL_SEPOLIA [
 		--verify
 
 .PHONY: deploy-dry-wrong-signer
-deploy-dry-wrong-signer: ## Prove the signer gate works: this MUST fail. Usage: make deploy-dry-wrong-signer RPC=API_URL_BASE_SEPOLIA
+deploy-dry-wrong-signer: ## Verify the specific wrong-signer rejection. Usage: make deploy-dry-wrong-signer RPC=API_URL_BASE_SEPOLIA
 	@echo 'Rehearsing with a public dev key - this MUST fail...'
-	@if $(FOUNDRY_PROD) DEPLOYER_PK=$(WRONG_PK) QUIP_TOKEN_DELEGATE=0x0000000000000000000000000000000000000001 \
-		forge script script/$(SCRIPT).s.sol --rpc-url $(RPC_URL) --private-key $(WRONG_PK) >/dev/null 2>&1; then \
+	@status=0; \
+	output=$$($(FOUNDRY_PROD) DEPLOYER_PK=$(WRONG_PK) QUIP_TOKEN_DELEGATE=0x0000000000000000000000000000000000000001 \
+		$(FORGE) script script/$(SCRIPT).s.sol --rpc-url $(RPC_URL) --private-key $(WRONG_PK) --color never 2>&1) || status=$$?; \
+	if [ "$$status" -eq 0 ]; then \
 		echo 'FAIL: the deploy script ACCEPTED a non-ops signer'; exit 1; \
-	else \
+	elif [ "$$status" -eq 1 ] && printf '%s\n' "$$output" | grep -Fxq 'Error: script failed: DeployQuipToken: DEPLOYER_PK does not derive Constants.DEPLOYER'; then \
 		echo 'OK: the deploy script rejected a non-ops signer'; \
+	else \
+		echo "FAIL: signer gate was not demonstrated (Forge exit $$status). Inspect the dry run locally."; exit 1; \
 	fi
 
 # ── Per-chain targets (foundry.toml [rpc_endpoints] aliases). EXPECTED_CHAIN_ID
